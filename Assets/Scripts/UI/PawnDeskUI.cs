@@ -83,6 +83,7 @@ public class PawnDeskUI : MonoBehaviour
     List<GameObject> shelfButtons = new List<GameObject>();
     Coroutine toastCoroutine;
     Coroutine refreshCoroutine;
+    Coroutine shelfRefreshCoroutine;   // 货架列表延迟刷新（排序拖拽时避免销毁拖拽中的物体）
 
     // 客户到店时的物品快照：作为固定槽位基准（下标即槽位号）。
     // 移动/收购不改变槽位 → 物品只更新对应槽内容，其余槽原地不动（不补位）。
@@ -446,6 +447,13 @@ public class PawnDeskUI : MonoBehaviour
                 if (drag == null) drag = btnObj.AddComponent<DraggableItemButton>();
                 drag.item = item;
 
+                // 货架排序落点：拖到某件物品上，即与该物品所在序号互换位置。
+                var dz = btnObj.GetComponent<ItemDropZone>();
+                if (dz == null) dz = btnObj.AddComponent<ItemDropZone>();
+                dz.targetPlacement = ItemInstance.ItemPlacement.Shelf;
+                dz.cellIndex = i;
+                dz.highlight = false;   // 货架物品自身不做高亮，避免拖拽经过时闪烁
+
                 shelfButtons.Add(btnObj);
             }
         }
@@ -459,10 +467,23 @@ public class PawnDeskUI : MonoBehaviour
 
     void OnInventoryChangedHandler(string inventoryID)
     {
-        // 货架内容变化时刷新列表（收购入库/售出出库都会触发）
+        // 货架内容变化时刷新列表（收购入库/售出出库/货架排序都会触发）
+        // 延迟到帧末刷新：货架排序的 OnDrop 可能仍在拖拽结束回调中，立即销毁按钮会打断拖拽
         if (manager != null && manager.counterInventory != null && inventoryID == manager.counterInventory.inventoryID)
-            RefreshShelfItems();
+            RefreshShelfItemsDeferred();
         RefreshTopBar();
+    }
+
+    void RefreshShelfItemsDeferred()
+    {
+        if (shelfRefreshCoroutine != null) StopCoroutine(shelfRefreshCoroutine);
+        shelfRefreshCoroutine = StartCoroutine(DeferredShelfRefresh());
+    }
+
+    IEnumerator DeferredShelfRefresh()
+    {
+        yield return null;
+        RefreshShelfItems();
     }
 
     // ============ UI 更新方法 ============
@@ -548,7 +569,7 @@ public class PawnDeskUI : MonoBehaviour
 
             // 归属面板校验通过后执行对应移动：
             //   客户物品：柜台=放上柜台自动估价；窗口=放回窗口撤销估价；
-            //   玩家物品：柜台=放入空位待售；货架=保持原位即可（库存本就在货架）。
+            //   玩家物品：柜台=放入空位待售；货架=移到排列末尾（货架内部排序）。
             if (item.owner == ItemInstance.ItemOwnership.Customer)
             {
                 if (target == ItemInstance.ItemPlacement.Counter)
@@ -560,6 +581,8 @@ public class PawnDeskUI : MonoBehaviour
             {
                 if (target == ItemInstance.ItemPlacement.Counter)
                     manager.PlacePlayerItemOnCounter(item);
+                else if (target == ItemInstance.ItemPlacement.Shelf && manager.IsShelfItem(item))
+                    manager.MoveShelfItemTo(item, -1);   // 拖到货架空白处 → 移到末尾
             }
             return true;
         };
@@ -578,6 +601,20 @@ public class PawnDeskUI : MonoBehaviour
             if (item.owner == ItemInstance.ItemOwnership.Merchant)
                 return manager.PlacePlayerItemOnCounterAt(item, slot);
             return false;
+        };
+
+        // 货架内部排序：把货架物品拖到另一件货架物品上 → 与该序号互换位置（只影响陈列顺序，不改归属）
+        CounterDrag.RequestShelfReorder = (item, index) =>
+        {
+            if (manager == null || item == null) return false;
+            if (!manager.IsShelfItem(item))
+            {
+                // 客户物品不属于货架：给出提示；货架物品已在柜台上的情况静默忽略（保留原有拖放语义）
+                if (item.owner == ItemInstance.ItemOwnership.Customer)
+                    GameEvents.SafeInvoke(GameEvents.OnToastRequested, "这里放不下该物品", "warning", 1.5f);
+                return false;
+            }
+            return manager.MoveShelfItemTo(item, index);
         };
     }
 

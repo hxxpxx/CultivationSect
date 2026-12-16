@@ -28,6 +28,9 @@ public static class CounterDrag
     /// <summary>由 UI 注册：请求把 item 放入柜台指定格位 cellIndex。返回是否接受。</summary>
     public static System.Func<ItemInstance, int, bool> RequestMoveToCell;
 
+    /// <summary>由 UI 注册：请求把货架物品重排到第 index 个位置（货架内部排序）。返回是否接受。</summary>
+    public static System.Func<ItemInstance, int, bool> RequestShelfReorder;
+
     /// <summary>恢复被停用的滚动列表（拖拽结束/放下后调用，防丢失）。</summary>
     public static void ReleaseBlockedScrollRect()
     {
@@ -148,6 +151,7 @@ public class ItemDropZone : MonoBehaviour, IDropHandler, IPointerEnterHandler, I
 {
     public ItemInstance.ItemPlacement targetPlacement;
     public int cellIndex = -1;   // 指定落格位（>=0 时按格放置）；-1=面板级（整块区域）
+    public bool highlight = true; // 拖拽经过时是否改变底色
 
     Image bg;
     Color normalColor;
@@ -165,8 +169,12 @@ public class ItemDropZone : MonoBehaviour, IDropHandler, IPointerEnterHandler, I
 
         if (item != null)
         {
+            // 货架上物品的落点：按货架序号重排（与目标序号的物品互换位置）
+            if (cellIndex >= 0 && targetPlacement == ItemInstance.ItemPlacement.Shelf
+                && CounterDrag.RequestShelfReorder != null)
+                handled = CounterDrag.RequestShelfReorder(item, cellIndex);
             // 按格落点：优先走格位回调（如放入柜台指定格）
-            if (cellIndex >= 0 && CounterDrag.RequestMoveToCell != null)
+            else if (cellIndex >= 0 && CounterDrag.RequestMoveToCell != null)
                 handled = CounterDrag.RequestMoveToCell(item, cellIndex);
             else if (CounterDrag.RequestMove != null)
                 handled = CounterDrag.RequestMove(item, targetPlacement);
@@ -193,7 +201,7 @@ public class ItemDropZone : MonoBehaviour, IDropHandler, IPointerEnterHandler, I
 
     void SetHighlight(bool on)
     {
-        if (bg == null) return;
+        if (!highlight || bg == null) return;
         bg.color = on ? new Color(0.3f, 1f, 0.3f, 0.45f) : normalColor;
     }
 }

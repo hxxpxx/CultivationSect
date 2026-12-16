@@ -595,6 +595,36 @@ public class PawnDeskManager : MonoBehaviour
             ? counterInventory.GetAllItems().Where(i => i.placement != ItemInstance.ItemPlacement.Counter).ToList()
             : new List<ItemInstance>();
 
+    /// <summary>是否为货架上正在陈列的物品（在库且不在柜台上）。</summary>
+    public bool IsShelfItem(ItemInstance item)
+        => item != null && counterInventory != null
+           && counterInventory.Contains(item)
+           && item.placement != ItemInstance.ItemPlacement.Counter;
+
+    /// <summary>
+    /// 货架内部排序：把 item 移到 targetIndex 这个序号位置（与占该序号的物品互换格位）。
+    /// targetIndex 越界或 &lt;0 视为「移到末尾」。排序结果以库存格位顺序体现，触发 Changed → UI 刷新。
+    /// </summary>
+    public bool MoveShelfItemTo(ItemInstance item, int targetIndex)
+    {
+        if (!IsShelfItem(item)) return false;
+
+        var shelf = GetShelfItems();
+        int from = shelf.IndexOf(item);
+        if (from < 0) return false;
+        if (shelf.Count < 2) return true;
+
+        int to = (targetIndex < 0 || targetIndex >= shelf.Count) ? shelf.Count - 1 : targetIndex;
+        if (to == from) return true;   // 落在自己身上：无需移动，按成功处理（不弹提示）
+
+        var target = shelf[to];
+        int slotA = counterInventory.slots.FindIndex(s => !s.IsEmpty && ReferenceEquals(s.item, item));
+        int slotB = counterInventory.slots.FindIndex(s => !s.IsEmpty && ReferenceEquals(s.item, target));
+        if (slotA < 0 || slotB < 0) return false;
+
+        return counterInventory.Swap(slotA, slotB);
+    }
+
     public int GetCounterCount()
         => counterInventory != null ? counterInventory.UsedSlots : 0;
 
